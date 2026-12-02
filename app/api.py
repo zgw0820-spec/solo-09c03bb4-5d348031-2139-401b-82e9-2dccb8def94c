@@ -16,17 +16,20 @@ from fastapi import FastAPI, HTTPException, Request, Response
 
 from .config import Settings, load_settings
 from .leases import LeaseFileError, parse_lease_file
+from .pool import ShortageTracker
 from .storage import LeaseStore, SegmentSnapshot
 
 # Module-level singletons, initialised once per uvicorn worker.
 SETTINGS: Settings = load_settings()
 STORE = LeaseStore(SETTINGS.data_dir, tuple(SETTINGS.segments))
+TRACKER = ShortageTracker(SETTINGS, STORE)
 
 app = FastAPI(
     title="Dual-segment dnsmasq lease ingestion API",
-    version="1.0.0",
-    description="Receives full dnsmasq IPv4 lease files for two DHCP segments "
-    "and feeds an authoritative DNS view.",
+    version="1.1.0",
+    description="Receives full dnsmasq IPv4 lease files for two DHCP segments, "
+    "feeds an authoritative DNS view and tracks dynamic-range free addresses "
+    "and shortage episodes.",
 )
 
 
@@ -39,6 +42,7 @@ def _snapshot_status(segment: str, now: float) -> dict[str, object]:
             "imported": False,
             "leases": 0,
             "active_leases": 0,
+            "pool": TRACKER.get_status(segment, now),
         }
     active = [lease for lease in snapshot.leases if lease.is_active(now)]
     return {
@@ -51,6 +55,7 @@ def _snapshot_status(segment: str, now: float) -> dict[str, object]:
         "active_leases": len(active),
         "expired_leases": len(snapshot.leases) - len(active),
         "sample": [lease.to_dict() for lease in snapshot.leases[:5]],
+        "pool": TRACKER.get_status(segment, now),
     }
 
 
@@ -74,6 +79,23 @@ def get_segment(segment: str) -> dict[str, object]:
     if segment not in SETTINGS.segments:
         raise HTTPException(status_code=404, detail=f"unknown segment {segment!r}")
     return _snapshot_status(segment, time.time())
+
+
+@app.get("/segments/{segment}/pool")
+def get_segment_pool(segment: str, response: Response) -> dict[str, object]:
+    """Dynamic-range free addresses and the latest shortage episodes.
+
+    Before the first successful import ``free_addresses`` is ``null``
+    ("unknown").  Otherwise it counts every active lease inside the
+    configured dynamic range (leases without a hostname included) against
+    the range size.  ``shortages`` lists at most the ten most recent
+    episodes, oldest first; an ongoing episode is the last entry and has
+    ``ended_at: null``.
+    """
+    if segment not in SETTINGS.segments:
+        raise HTTPException(status_code=404, detail=f"unknown segment {segment!r}")
+    response.headers["Cache-Control"] = "no-store"
+    return TRACKER.get_status(segment, time.time())
 
 
 @app.put("/segments/{segment}/leases", status_code=200)
@@ -109,7 +131,10 @@ async def replace_segment_leases(segment: str, request: Request) -> dict[str, ob
         updated_at=now,
         source_sha256=digest,
     )
-    STORE.save_snapshot(snapshot)  # atomic rename; DNS hot-reloads on its next poll
+    # Atomic per-segment lock: snapshot file and shortage state switch
+    # together; failed validation above never reaches this point, so the
+    # previous snapshot keeps timing on a rejected upload.
+    TRACKER.ingest(snapshot, now)
 
     active = [lease for lease in leases if lease.is_active(now)]
     return {

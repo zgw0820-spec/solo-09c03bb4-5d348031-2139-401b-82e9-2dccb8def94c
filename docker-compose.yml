@@ -6,6 +6,10 @@ services:
     environment:
       SEG1_CIDR: ${SEG1_CIDR:-10.10.1.0/24}
       SEG2_CIDR: ${SEG2_CIDR:-10.10.2.0/24}
+      SEG1_RANGE: ${SEG1_RANGE:-10.10.1.100-10.10.1.200}
+      SEG2_RANGE: ${SEG2_RANGE:-10.10.2.100-10.10.2.200}
+      SEG1_FREE_MIN: ${SEG1_FREE_MIN:-10}
+      SEG2_FREE_MIN: ${SEG2_FREE_MIN:-10}
       DNS_DOMAIN: ${DNS_DOMAIN:-intranet.local}
       DNS_TTL_MAX: ${DNS_TTL_MAX:-300}
       DNS_DATA_DIR: /data

@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.config import Settings  # noqa: E402
+from app.config import PoolConfig, Settings  # noqa: E402
 
 
 @pytest.fixture
@@ -25,6 +25,19 @@ def settings(tmp_path) -> Settings:
         segments={
             "seg1": ipaddress.ip_network("10.10.1.0/24"),
             "seg2": ipaddress.ip_network("10.10.2.0/24"),
+        },
+        pools={
+            # Small ranges make shortage scenarios easy to build in tests.
+            "seg1": PoolConfig(
+                range_start=ipaddress.ip_address("10.10.1.100"),
+                range_end=ipaddress.ip_address("10.10.1.110"),
+                free_min=2,
+            ),
+            "seg2": PoolConfig(
+                range_start=ipaddress.ip_address("10.10.2.100"),
+                range_end=ipaddress.ip_address("10.10.2.110"),
+                free_min=2,
+            ),
         },
         data_dir=str(tmp_path / "data"),
         ttl_max=300,
